@@ -38,7 +38,7 @@ class ToolCallLog:
     ua = self.ctx.headers.get('user-agent', '') if self.ctx.headers is not None else '--'
 
     
-    logger.info(f'{who} {ua} call {func}({symbol},{benchmarks}) used {t2-self.t1:.3f} seconds')
+    logger.info(f'{who} call {func} {symbol} {benchmarks} used {t2-self.t1:.3f} seconds {ua}')
 
   def __enter__(self):
     self.start()
