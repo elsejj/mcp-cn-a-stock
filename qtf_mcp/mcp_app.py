@@ -34,8 +34,14 @@ class ToolCallLog:
       func = self.ctx.request_context.params.get("name", "")
       arguments = self.ctx.request_context.params.get("arguments", {})
       symbol = arguments.get("symbol", "")
-      benchmarks = ",".join( arguments.get("benchmarks", []))
-    ua = self.ctx.headers.get('user-agent', '') if self.ctx.headers is not None else '--'
+      benchmarks = arguments.get("benchmarks", "")
+      if isinstance(benchmarks, str):
+        benchmarks = benchmarks.replace(" ", "")
+      elif isinstance(benchmarks, list):
+        benchmarks = ",".join(benchmarks)
+      else:
+        benchmarks = "--"
+    ua = (self.ctx.headers.get('user-agent', '') if self.ctx.headers is not None else '--').replace(" ", "")
 
     
     logger.info(f'{who} call {func} {symbol} {benchmarks} used {t2-self.t1:.3f} seconds {ua}')
