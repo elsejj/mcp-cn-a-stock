@@ -54,6 +54,13 @@
 
 示例数据可以在 `db` 目录中, 通过 `msd shell sql/import_sample.sql` 来导入
 
+### 使用预处理好的数据
+
+运行 [`python3 scripts/msd_setup.py up`](./scripts/msd_setup.py) 来启动一个本地服务, 他会
+
+- 在 `~/data/msd` 中下载最新的 msd 数据库并启动 (下载大小约 15M 数据)
+- 在线导入自 2015 年的各类数据 (下载大小约 500M 数据)
+
 ### 因子计算
 
 - 目前使用 [py-alpha-lib](https://github.com/msd-rs/py-alpha-lib) 作为因子计算库
