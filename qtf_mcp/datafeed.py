@@ -5,8 +5,7 @@ import os
 from typing import Dict, List
 
 import numpy as np
-from pymsd import create_msd_polars, MsdClient
-import polars as pl
+from pymsd import MsdConnection
 import alpha as al
 
 logger = logging.getLogger("qtf_mcp")
@@ -37,71 +36,95 @@ def get_stock_sector() -> Dict[str, List[str]]:
 def load_data_msd(
   symbol: str, n: int = 200, who: str = ""
 ) -> Dict[str, np.ndarray]:
-  msd_client: MsdClient[pl.DataFrame] = create_msd_polars(msd_host)
-
+  msd_conn = MsdConnection(msd_host)
+  safe_symbol = symbol.replace("'", "''")
 
   if not is_stock(symbol):
-    day = msd_client.load(
-      objs=symbol,
-      tables=["stock_kline_1d"],
-      join='nan',
-      start=n,
-      end=None,
+    day = msd_conn.query(
+      f"select * from stock_kline_1d where obj='{safe_symbol}' limit -{n}"
     )
+    day_tbl = day.get(symbol, {}).get("stock_kline_1d")
+    if day_tbl is None or day_tbl.rows == 0:
+      return {}
+
+    day_np = day_tbl.to_dict()
     data = {}
-    day_np = msd_client.adaptor.to_numpy(day[symbol])
     data["DATE"] = day_np["ts"]
-    data["OPEN"] =  day_np["open"]
-    data["HIGH"] =  day_np["high"]
-    data["LOW"] =  day_np["low"]
-    data["CLOSE"] =  day_np["close"]
-    data["CLOSE2"] = day_np["close"]   # raw price without adjustment
+    data["OPEN"] = day_np["open"]
+    data["HIGH"] = day_np["high"]
+    data["LOW"] = day_np["low"]
+    data["CLOSE"] = day_np["close"]
+    data["CLOSE2"] = day_np["close"]  # raw price without adjustment
     data["VOLUME"] = day_np["volume"].copy()
     data["AMOUNT"] = day_np["amount"].copy()
     data["SECTOR"] = get_stock_sector().get(symbol, [])
     return data
 
-
-
   t1 = time()
-  day = msd_client.load(
-    objs=symbol,
-    tables=["stock_kline_1d", "stock_dividend", "stock_shares"],
-    join={"stock_dividend": "zero", "*": "backward"},
-    start=[n, (n//20)+1, (n//20)+1],
-    end=None,
+  div_shares_n = (n // 20) + 1
+  day_sql = (
+    f"select * from stock_kline_1d where obj='{safe_symbol}' limit -{n};"
+    f"select * from stock_dividend where obj='{safe_symbol}' limit -{div_shares_n};"
+    f"select * from stock_shares where obj='{safe_symbol}' limit -{div_shares_n};"
+  )
+  day_tbl, _, _ = msd_conn.query_join(
+    day_sql,
+    base_table="stock_kline_1d",
+    fill={"stock_dividend": "zero", "*": "backward"},
+    base_obj=symbol,
   )
   t2 = time()
   logger.info(f"{who} fetch data cost {t2 - t1:.4f} seconds, symbols: {symbol}")
 
-  day_np = msd_client.adaptor.to_numpy(day[symbol])
+  if day_tbl.rows == 0:
+    return {}
 
-  fin = msd_client.load(
-    objs=symbol,
-    tables="stock_financial",
-    start=20,
-    end=None,
+  day_np = day_tbl.to_dict()
+
+  extra = msd_conn.query(
+    f"select * from stock_financial where obj='{safe_symbol}' limit -20;"
+    f"select * from stock_capital_flow where obj='{safe_symbol}' limit -60;"
   )
-  fin_np = msd_client.adaptor.to_numpy(fin[symbol]['stock_financial'])
+  obj_extra = extra.get(symbol, {})
+  fin_tbl = obj_extra.get("stock_financial")
+  fin_np = fin_tbl.to_dict() if fin_tbl is not None else {}
 
-  capital_flow = msd_client.load(
-    objs=symbol,
-    tables="stock_capital_flow",
-    start=60,
-    end=None,
-  )
-  capital_flow_np = msd_client.adaptor.to_numpy(capital_flow[symbol]['stock_capital_flow'])
-
+  cf_tbl = obj_extra.get("stock_capital_flow")
+  capital_flow_np = cf_tbl.to_dict() if cf_tbl is not None and cf_tbl.rows > 0 else {}
 
   data = {}
-  al.set_ctx(groups=1,  flags=al.FLAG_SKIP_NAN)  
+  al.set_ctx(groups=1, flags=al.FLAG_SKIP_NAN)
 
   data["DATE"] = day_np["ts"]
-  data["OPEN"] =  al.FW_SPLIT(day_np["open"], day_np["dividend"], day_np["transfer_shares"], day_np["right_shares"], day_np["right_price"])
-  data["HIGH"] =  al.FW_SPLIT(day_np["high"], day_np["dividend"], day_np["transfer_shares"], day_np["right_shares"], day_np["right_price"])
-  data["LOW"] =  al.FW_SPLIT(day_np["low"], day_np["dividend"], day_np["transfer_shares"], day_np["right_shares"], day_np["right_price"])
-  data["CLOSE"] =  al.FW_SPLIT(day_np["close"], day_np["dividend"], day_np["transfer_shares"], day_np["right_shares"], day_np["right_price"])
-  data["CLOSE2"] = day_np["close"]   # raw price without adjustment
+  data["OPEN"] = al.FW_SPLIT(
+    day_np["open"],
+    day_np["dividend"],
+    day_np["transfer_shares"],
+    day_np["right_shares"],
+    day_np["right_price"],
+  )
+  data["HIGH"] = al.FW_SPLIT(
+    day_np["high"],
+    day_np["dividend"],
+    day_np["transfer_shares"],
+    day_np["right_shares"],
+    day_np["right_price"],
+  )
+  data["LOW"] = al.FW_SPLIT(
+    day_np["low"],
+    day_np["dividend"],
+    day_np["transfer_shares"],
+    day_np["right_shares"],
+    day_np["right_price"],
+  )
+  data["CLOSE"] = al.FW_SPLIT(
+    day_np["close"],
+    day_np["dividend"],
+    day_np["transfer_shares"],
+    day_np["right_shares"],
+    day_np["right_price"],
+  )
+  data["CLOSE2"] = day_np["close"]  # raw price without adjustment
   data["VOLUME"] = day_np["volume"].copy()
   data["AMOUNT"] = day_np["amount"].copy()
   data["DIVIDEND"] = day_np["dividend"].copy()
@@ -115,9 +138,8 @@ def load_data_msd(
   data["_DS_FINANCE"] = fin_np
   data["SECTOR"] = get_stock_sector().get(symbol, [])
 
-  del(capital_flow_np['ts'])
+  capital_flow_np.pop("ts", None)
   data.update(capital_flow_np)
-
 
   return data
 
